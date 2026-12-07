@@ -94,7 +94,7 @@ class AppUpdateRepository {
     }
   }
 
-  int _build(String? value) {
+  static int _build(String? value) {
     if (value == null || !_digits.hasMatch(value)) {
       throw const FormatException('Invalid build');
     }
@@ -111,7 +111,7 @@ class AppUpdateRepository {
     _ => throw const FormatException('Invalid boolean'),
   };
 
-  bool _validVersion(String version) {
+  static bool _validVersion(String version) {
     if (!_version.hasMatch(version)) return false;
     // SemVer numeric pre-release identifiers cannot contain leading zeroes.
     final pre = version.split('+').first.split('-').skip(1).join('-');
@@ -126,7 +126,7 @@ class AppUpdateRepository {
             );
   }
 
-  Uri _apkUrl(String? value) {
+  static Uri validateApkUrl(String? value) {
     final uri = Uri.tryParse(value ?? '');
     if (uri == null ||
         uri.scheme != 'https' ||
@@ -151,6 +151,22 @@ class AppUpdateRepository {
       throw const FormatException('Invalid APK URL');
     }
     return uri;
+  }
+
+  /// Reuses the detection trust boundary at the download boundary.
+  static void validateDownloadInfo(AppUpdateInfo info, DateTime now) {
+    if (!info.updateEnabled ||
+        !info.isFreshAt(now) ||
+        !_validVersion(info.latestVersion)) {
+      throw const FormatException('Invalid version');
+    }
+    final latest = _build('${info.latestBuildNumber}');
+    final minimum = _build('${info.minimumBuildNumber}');
+    if (minimum > latest) throw const FormatException('Inconsistent builds');
+    validateApkUrl(info.apkDownloadUrl.toString());
+    if (!_sha256.hasMatch(info.apkSha256)) {
+      throw const FormatException('Invalid SHA-256');
+    }
   }
 
   Future<AppUpdateCheckResult> _checkOnce({required bool forced}) async {
@@ -214,7 +230,7 @@ class AppUpdateRepository {
       final latest = _build(values['latest_build_number']);
       final minimum = _build(values['minimum_build_number']);
       if (minimum > latest) throw const FormatException('Inconsistent builds');
-      final url = _apkUrl(values['apk_download_url']);
+      final url = validateApkUrl(values['apk_download_url']);
       final hash = values['apk_sha256']!;
       if (!_sha256.hasMatch(hash)) {
         throw const FormatException('Invalid SHA-256');

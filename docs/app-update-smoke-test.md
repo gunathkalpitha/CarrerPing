@@ -1,9 +1,11 @@
 # Step 06.10 - Live Firebase update detection smoke test
 
 This is temporary, opt-in diagnostic tooling for the existing update service.
-It does not publish Remote Config, change the application version, show dialogs,
-download or install APKs, or send notifications. No Firebase Console edits are
-required to observe the currently published configuration.
+The tooling does not publish Remote Config, change the application version,
+download or install APKs, or send notifications. Step 06.12 adds an optional
+dialog for fresh available updates, including results from an explicit smoke
+refresh. No Firebase Console edits are required to observe the currently
+published configuration.
 
 ## Physical Android device
 
@@ -56,6 +58,18 @@ required to observe the currently published configuration.
    rules are bypassed. Concurrent requests join the current operation; if a
    normal startup fetch is pending, wait for it to settle before requesting
    a new forced check. Firebase server throttling can still refuse requests.
+   A valid available result can now show the optional update dialog. **Later**,
+   Back, or tapping outside suppresses that build for the app session; forcing
+   another fetch does not reset dismissal. A newer build remains eligible.
+   Fully stop and relaunch the app to test the same build's dialog again.
+   **Update now** now starts the Step 06.14 download service. Use it only when
+   you intend to download the configured APK; a smoke refresh itself never
+   downloads automatically. **Cancel download** cancels and allows manual retry.
+   Successful verification reports readiness; it does not install the APK.
+   Step 06.15 adds a separate **Install update** action with native checks,
+   app-specific permission settings and Android's confirmation UI. Do not tap it
+   during a detection-only smoke test. See [installation details](app-update-installation.md).
+   Mandatory metadata does not make the dialog blocking in this phase.
 7. Stop with `q` in the Flutter terminal. Subsequent normal debug launches
    without the define have no diagnostic logs or registered smoke command:
 

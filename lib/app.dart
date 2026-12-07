@@ -14,6 +14,7 @@ import 'features/home/home_screen.dart';
 import 'features/detail/detail_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/app_update/app_update_smoke_service.dart';
+import 'features/app_update/app_update_presenter.dart';
 
 class CareerPingApp extends ConsumerStatefulWidget {
   const CareerPingApp({super.key});
@@ -229,13 +230,16 @@ class _CareerPingAppState extends ConsumerState<CareerPingApp>
           );
         }
         if (!snapshot.data!.onboarded) {
-          return OnboardingScreen(
-            initial: snapshot.data!,
-            onFinish: () {
-              setState(() {
-                startup = ref.read(servicesProvider).settings.load();
-              });
-            },
+          return AppUpdatePresenter(
+            navigatorKey: navigator,
+            child: OnboardingScreen(
+              initial: snapshot.data!,
+              onFinish: () {
+                setState(() {
+                  startup = ref.read(servicesProvider).settings.load();
+                });
+              },
+            ),
           );
         }
         if (pendingPayload != null) {
@@ -245,7 +249,10 @@ class _CareerPingAppState extends ConsumerState<CareerPingApp>
             (_) => handleTap(payload),
           );
         }
-        return HomeScreen(key: ValueKey(homeRevision));
+        return AppUpdatePresenter(
+          navigatorKey: navigator,
+          child: HomeScreen(key: ValueKey(homeRevision)),
+        );
       },
     ),
   );

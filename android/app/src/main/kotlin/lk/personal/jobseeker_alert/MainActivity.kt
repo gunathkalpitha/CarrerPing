@@ -5,10 +5,31 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import android.content.Intent
 import android.provider.Settings
+import android.os.Bundle
 
 class MainActivity : FlutterActivity() {
+    private var apkInstaller: ApkInstallBridge? = null
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        apkInstaller?.restore(savedInstanceState)
+        apkInstaller?.startupCleanup()
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        apkInstaller?.save(outState)
+        super.onSaveInstanceState(outState)
+    }
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (apkInstaller?.activityResult(requestCode) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+    override fun onDestroy() {
+        apkInstaller?.close()
+        super.onDestroy()
+    }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        apkInstaller = ApkInstallBridge(this,
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "careerping/apk_installation"))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "jobseeker/settings")
             .setMethodCallHandler { call, result ->
                 if (call.method == "batterySettings") {

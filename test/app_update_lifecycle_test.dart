@@ -79,6 +79,10 @@ void main() {
         tester.binding.scheduleFrame();
         await tester.pumpAndSettle();
         expect(source.calls, 1);
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.text('Later'), findsOneWidget);
+        await tester.tap(find.text('Later'));
+        await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsNothing);
         clock.time = clock.time.add(const Duration(minutes: 6));
         for (final state in [
@@ -93,6 +97,7 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(source.calls, 2);
+        expect(find.byType(AlertDialog), findsNothing);
         expect(tester.takeException(), isNull);
       } finally {
         if (!source.gate!.isCompleted) source.gate!.complete(updateSnapshot());

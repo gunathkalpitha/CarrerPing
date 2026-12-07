@@ -2,8 +2,11 @@
 
 The foreground app starts a non-blocking update check after its first frame and
 on resume. The existing startup future, job services, database, WorkManager and
-notification flows are unchanged. This step provides state only: no dialog,
-download, installation, FCM or configuration publishing is performed.
+notification flows are unchanged. Detection remains separate from presentation.
+Step 06.12 adds an optional dialog and Step 06.14 adds explicitly requested APK
+downloads with integrity verification. Detection never downloads automatically;
+Step 06.15 separately offers user-requested Android installation after native
+checks. Detection itself performs no installation, FCM or configuration publishing.
 
 ## Layers and injection
 
@@ -110,16 +113,18 @@ repository URL restrictions, checksum format, stale/failed snapshots, unavailabl
 services, timeouts, concurrent calls, cooldowns, expiry and provider disposal.
 Firebase and PackageInfo adapters are tested with injected dependencies. An app
 lifecycle test holds a check pending while onboarding remains usable, checks
-pause/resume coalescing and confirms no dialog is shown.
+pause/resume coalescing and verifies the optional dialog and session dismissal.
 
-Implementation validation: 83 update-specific tests passed. The complete suite
+Original Step 06.9 validation: 83 update-specific tests passed. The complete suite
 passed with 188 tests and one existing opt-in live-source skip. `flutter analyze`
 and `git diff --check` passed. No live Remote Config fetch was needed by tests.
 
 No Firebase Console values or release assets were changed. Live Firebase/device
 verification remains a smoke test with an explicitly prepared template. This
-service validates SHA-256 metadata format only; downloaded-byte verification and
-APK signature/installation handling belong to later steps.
+detection service validates SHA-256 metadata format; Step 06.14 separately verifies
+downloaded bytes. APK signature/installation handling belongs to a later step.
 
-Next: add an update prompt that watches this controller, rechecks freshness before
-acting, and handles mandatory/optional updates without retaining stale decisions.
+Step 06.12 implements the optional prompt, rechecks freshness before acting, and
+keeps mandatory detection internal without blocking the user. See
+[optional update dialog](optional-app-update-dialog.md) for architecture,
+session behavior, validation and remaining work.
