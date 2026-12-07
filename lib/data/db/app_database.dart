@@ -107,6 +107,9 @@ class AppDatabase extends _$AppDatabase {
       // comes from the transaction and version recheck, not this timeout.
       sqlite.execute('PRAGMA busy_timeout = 10000');
       sqlite.execute('PRAGMA foreign_keys = ON');
+      // Preserve the stored journal mode. Changing DELETE to WAL here would
+      // introduce a separate exclusive-lock race before serialized migration.
+      // Repository writes reserve the writer explicitly in either mode.
     },
   ).interceptWith(SerializedSchema(), sticky: false);
 }

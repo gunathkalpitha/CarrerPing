@@ -32,7 +32,8 @@ class CheckJob {
 
   Future<CheckResult> run({bool manual = false}) async {
     final started = clock.now();
-    if (!await repo.acquire(started)) {
+    final lease = await repo.acquireLease(started);
+    if (lease == null) {
       return const CheckResult('A check is already running.');
     }
     final timer = Stopwatch()..start();
@@ -126,7 +127,7 @@ class CheckJob {
           error: error,
         );
       } finally {
-        await repo.release();
+        await repo.releaseLease(lease);
       }
     }
     return CheckResult(message, error: error != null);

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:drift/drift.dart';
 
@@ -6,9 +7,21 @@ import '../../domain/models/job_post.dart';
 import '../../domain/models/job_alert.dart';
 import '../db/app_database.dart';
 
+/// Identifies one acquisition, so a late release cannot clear a newer lease.
+class CheckLease {
+  CheckLease._(this._value);
+  final String _value;
+}
+
 class JobRepository {
   JobRepository(this.db);
   final AppDatabase db;
+  CheckLease? _legacyLease;
+
+  // NativeDatabase starts these transactions with BEGIN IMMEDIATE. Reserve
+  // the writer before DML and keep read/modify/write operations in that same
+  // transaction. Nested calls use savepoints, not another writer reservation.
+  Future<T> _write<T>(Future<T> Function() action) => db.transaction(action);
   Stream<List<JobAlert>> watchAlerts() {
     final query =
         db.select(db.jobAlerts).join([
@@ -34,15 +47,17 @@ class JobRepository {
     );
   }
 
-  Future<void> markAlertRead(int jobId) =>
-      (db.update(db.jobAlerts)..where((a) => a.jobId.equals(jobId))).write(
-        const JobAlertsCompanion(isRead: Value(true)),
-      );
+  Future<void> markAlertRead(int jobId) => _write(
+    () => (db.update(db.jobAlerts)..where((a) => a.jobId.equals(jobId))).write(
+      const JobAlertsCompanion(isRead: Value(true)),
+    ),
+  );
 
-  Future<void> markAllAlertsRead() =>
-      (db.update(db.jobAlerts)..where((a) => a.isRead.not())).write(
-        const JobAlertsCompanion(isRead: Value(true)),
-      );
+  Future<void> markAllAlertsRead() => _write(
+    () => (db.update(db.jobAlerts)..where((a) => a.isRead.not())).write(
+      const JobAlertsCompanion(isRead: Value(true)),
+    ),
+  );
   static JobPost toPost(StoredJob row) => JobPost(
     url: row.url,
     title: row.title,
@@ -89,21 +104,24 @@ class JobRepository {
     );
     await markAlertRead(id);
   });
-  Future<void> setSaved(int id, bool value) =>
-      (db.update(db.jobs)..where((j) => j.id.equals(id))).write(
-        JobsCompanion(isSaved: Value(value), isDismissed: const Value(false)),
-      );
-  Future<void> dismiss(int id, bool value) =>
-      (db.update(db.jobs)..where((j) => j.id.equals(id))).write(
-        JobsCompanion(isDismissed: Value(value)),
-      );
-  Future<void> cacheDetail(int id, JobDetail detail) =>
-      (db.update(db.jobs)..where((j) => j.id.equals(id))).write(
-        JobsCompanion(
-          bodyCache: Value(detail.body),
-          applyLinks: Value(jsonEncode(detail.links)),
-        ),
-      );
+  Future<void> setSaved(int id, bool value) => _write(
+    () => (db.update(db.jobs)..where((j) => j.id.equals(id))).write(
+      JobsCompanion(isSaved: Value(value), isDismissed: const Value(false)),
+    ),
+  );
+  Future<void> dismiss(int id, bool value) => _write(
+    () => (db.update(db.jobs)..where((j) => j.id.equals(id))).write(
+      JobsCompanion(isDismissed: Value(value)),
+    ),
+  );
+  Future<void> cacheDetail(int id, JobDetail detail) => _write(
+    () => (db.update(db.jobs)..where((j) => j.id.equals(id))).write(
+      JobsCompanion(
+        bodyCache: Value(detail.body),
+        applyLinks: Value(jsonEncode(detail.links)),
+      ),
+    ),
+  );
 
   // A transaction commits seen keys, all-new rows and the notification outbox
   // together. A write failure rolls all three back, so a retry loses no jobs.
@@ -167,10 +185,11 @@ class JobRepository {
   Future<List<StoredJob>> pending() => (db.select(
     db.jobs,
   )..where((j) => j.isMatch & j.notified.not() & j.isDismissed.not())).get();
-  Future<void> markNotified(Iterable<int> ids) =>
-      (db.update(db.jobs)..where((j) => j.id.isIn(ids))).write(
-        const JobsCompanion(notified: Value(true)),
-      );
+  Future<void> markNotified(Iterable<int> ids) => _write(
+    () => (db.update(db.jobs)..where((j) => j.id.isIn(ids))).write(
+      const JobsCompanion(notified: Value(true)),
+    ),
+  );
   Future<void> log({
     required DateTime started,
     required int duration,
@@ -179,52 +198,80 @@ class JobRepository {
     required int matches,
     required String source,
     String? error,
-  }) => db
-      .into(db.runLogs)
-      .insert(
-        RunLogsCompanion.insert(
-          startedAt: started,
-          durationMs: duration,
-          fetchedCount: fetched,
-          newCount: fresh,
-          matchCount: matches,
-          source: source,
-          error: Value(error),
+  }) => _write(
+    () => db
+        .into(db.runLogs)
+        .insert(
+          RunLogsCompanion.insert(
+            startedAt: started,
+            durationMs: duration,
+            fetchedCount: fetched,
+            newCount: fresh,
+            matchCount: matches,
+            source: source,
+            error: Value(error),
+          ),
         ),
-      );
+  );
   Future<String?> value(String key) async => (await (db.select(
     db.runtimeValues,
   )..where((v) => v.key.equals(key))).getSingleOrNull())?.value;
-  Future<void> put(String key, String value) => db
-      .into(db.runtimeValues)
-      .insertOnConflictUpdate(
-        RuntimeValuesCompanion.insert(key: key, value: value),
-      );
+  Future<void> put(String key, String value) => _write(
+    () => db
+        .into(db.runtimeValues)
+        .insertOnConflictUpdate(
+          RuntimeValuesCompanion.insert(key: key, value: value),
+        ),
+  );
 
-  // Cross-isolate lease: SQLite serializes this conditional UPDATE atomically.
+  // Compatibility API for callers that acquire/release sequentially. Pipeline
+  // runs use explicit handles, including when the same repository is reused.
   Future<bool> acquire(DateTime now) async {
-    await db.customStatement(
-      "INSERT OR IGNORE INTO runtime_values (key,value) VALUES ('check_lease','0')",
-    );
-    return await db.customUpdate(
-          "UPDATE runtime_values SET value = ? WHERE key = 'check_lease' AND CAST(value AS INTEGER) < ?",
-          variables: [
-            Variable<String>(
-              '${now.add(const Duration(minutes: 5)).millisecondsSinceEpoch}',
-            ),
-            Variable<int>(now.millisecondsSinceEpoch),
-          ],
-        ) >
-        0;
+    final lease = await acquireLease(now);
+    if (lease != null) _legacyLease = lease;
+    return lease != null;
   }
 
-  Future<void> release() => put('check_lease', '0');
+  Future<CheckLease?> acquireLease(DateTime now) async {
+    final expires = now.add(const Duration(minutes: 5)).millisecondsSinceEpoch;
+    final random = Random.secure();
+    final nonce = List.generate(16, (_) => random.nextInt(256));
+    // Keep the leading expiry numeric. CAST(value AS INTEGER) also understands
+    // existing version-1/2 lease values containing only an expiry or '0'.
+    final lease = CheckLease._('$expires:${base64Url.encode(nonce)}');
+    final changed = await _write(
+      () => db.customUpdate(
+        "INSERT INTO runtime_values (key, value) VALUES ('check_lease', ?) "
+        'ON CONFLICT(key) DO UPDATE SET value = excluded.value '
+        'WHERE CAST(runtime_values.value AS INTEGER) <= ?',
+        variables: [
+          Variable<String>(lease._value),
+          Variable<int>(now.millisecondsSinceEpoch),
+        ],
+      ),
+    );
+    return changed == 1 ? lease : null;
+  }
+
+  Future<void> releaseLease(CheckLease lease) => _write(
+    () => db.customUpdate(
+      "UPDATE runtime_values SET value = '0' WHERE key = 'check_lease' AND value = ?",
+      variables: [Variable<String>(lease._value)],
+    ),
+  );
+
+  Future<void> release() async {
+    final lease = _legacyLease;
+    if (lease == null) return;
+    _legacyLease = null;
+    await releaseLease(lease);
+  }
 
   Future<void> deferSource(
     DateTime now, {
     int interval = 15,
     Duration? retryAfter,
-  }) async {
+  }) => _write(() async {
     final previous = int.tryParse(await value('backoff.minutes') ?? '0') ?? 0;
     final minutes = (previous == 0 ? interval * 2 : previous * 2).clamp(
       15,
@@ -235,7 +282,7 @@ class JobRepository {
         : Duration(minutes: minutes);
     await put('backoff.minutes', '$minutes');
     await put('next.allowed', now.add(delay).toIso8601String());
-  }
+  });
 
   Future<void> cleanup(DateTime now) => db.transaction(() async {
     await (db.delete(db.jobs)..where(
