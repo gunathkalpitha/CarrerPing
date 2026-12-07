@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'serialized_schema.dart';
+import 'native_connection.dart';
 
 part 'app_database.g.dart';
 
@@ -72,7 +72,11 @@ class AppDatabase extends _$AppDatabase {
   /// use this constructor without an executor, or [AppDatabase.file], so schema
   /// initialization always goes through the serialized native factory.
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _open());
-  AppDatabase.file(File file) : super(_native(file));
+  AppDatabase.file(
+    File file, {
+    SqliteLockPolicy lockPolicy = const SqliteLockPolicy(),
+    void Function(SqliteLockEvent)? onLockEvent,
+  }) : super(_native(file, policy: lockPolicy, onLockEvent: onLockEvent));
   @override
   int get schemaVersion => 2;
   @override
@@ -98,18 +102,13 @@ class AppDatabase extends _$AppDatabase {
     return _native(File(p.join(dir.path, 'jobseeker.sqlite')));
   });
 
-  static QueryExecutor _native(File file) => NativeDatabase.createInBackground(
+  static QueryExecutor _native(
+    File file, {
+    SqliteLockPolicy policy = const SqliteLockPolicy(),
+    void Function(SqliteLockEvent)? onLockEvent,
+  }) => openNativeConnection(
     file,
-    // SerializedSchema owns the version read/write inside one transaction.
-    enableMigrations: false,
-    setup: (sqlite) {
-      // Waiting is bounded and runs on the database isolate. Correctness
-      // comes from the transaction and version recheck, not this timeout.
-      sqlite.execute('PRAGMA busy_timeout = 10000');
-      sqlite.execute('PRAGMA foreign_keys = ON');
-      // Preserve the stored journal mode. Changing DELETE to WAL here would
-      // introduce a separate exclusive-lock race before serialized migration.
-      // Repository writes reserve the writer explicitly in either mode.
-    },
+    policy: policy,
+    onLockEvent: onLockEvent,
   ).interceptWith(SerializedSchema(), sticky: false);
 }
