@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1032271107108",
+    "project_id": "carrerping",
+    "storage_bucket": "carrerping.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1032271107108:android:10726277aeae87c0d5f4b1",
+        "android_client_info": {
+          "package_name": "lk.personal.jobseeker_alert"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXELMNpidsDTDQz-791jZpM8armU6EBdQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
