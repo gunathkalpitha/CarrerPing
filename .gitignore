@@ -49,3 +49,7 @@ app.*.map.json
 .tmp/
 
 /android/build/
+# Android signing credentials
+/android/key.properties
+*.jks
+*.keystore
