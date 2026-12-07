@@ -5,6 +5,8 @@ import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'serialized_schema.dart';
+
 part 'app_database.g.dart';
 
 @DataClassName('StoredJob')
@@ -66,6 +68,9 @@ class JobAlerts extends Table {
 
 @DriftDatabase(tables: [Jobs, SeenUrls, RunLogs, RuntimeValues, JobAlerts])
 class AppDatabase extends _$AppDatabase {
+  /// The optional executor is for isolated tests. File-backed app connections
+  /// use this constructor without an executor, or [AppDatabase.file], so schema
+  /// initialization always goes through the serialized native factory.
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _open());
   AppDatabase.file(File file) : super(_native(file));
   @override
@@ -95,11 +100,13 @@ class AppDatabase extends _$AppDatabase {
 
   static QueryExecutor _native(File file) => NativeDatabase.createInBackground(
     file,
+    // SerializedSchema owns the version read/write inside one transaction.
+    enableMigrations: false,
     setup: (sqlite) {
-      // Configure lock waiting BEFORE Drift starts a schema migration. The
-      // beforeOpen callback runs after migrations and is too late for this.
+      // Waiting is bounded and runs on the database isolate. Correctness
+      // comes from the transaction and version recheck, not this timeout.
       sqlite.execute('PRAGMA busy_timeout = 10000');
       sqlite.execute('PRAGMA foreign_keys = ON');
     },
-  );
+  ).interceptWith(SerializedSchema(), sticky: false);
 }
