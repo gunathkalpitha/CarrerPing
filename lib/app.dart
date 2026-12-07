@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -5,11 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'background/callback_dispatcher.dart';
 import 'core/providers.dart';
+import 'core/app_update_diagnostics.dart';
 import 'core/design.dart';
 import 'domain/models/filter_rules.dart';
 import 'features/home/home_screen.dart';
 import 'features/detail/detail_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
+import 'features/app_update/app_update_smoke_service.dart';
 
 class CareerPingApp extends ConsumerStatefulWidget {
   const CareerPingApp({super.key});
@@ -17,15 +21,48 @@ class CareerPingApp extends ConsumerStatefulWidget {
   ConsumerState<CareerPingApp> createState() => _CareerPingAppState();
 }
 
-class _CareerPingAppState extends ConsumerState<CareerPingApp> {
+class _CareerPingAppState extends ConsumerState<CareerPingApp>
+    with WidgetsBindingObserver {
   final navigator = GlobalKey<NavigatorState>();
   late Future<AppSettings> startup;
   String? pendingPayload;
   int homeRevision = 0;
+  AppUpdateSmokeSession? updateSmokeSession;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (appUpdateSmokeTestEnabled) {
+      updateSmokeSession = AppUpdateSmokeSession.attach(
+        refresh: () =>
+            ref.read(appUpdateControllerProvider.notifier).debugRefresh(),
+        clock: ref.read(appUpdateClockProvider),
+      );
+    }
     startup = initialize();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(
+          ref.read(appUpdateControllerProvider.notifier).checkForUpdates(),
+        );
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(
+        ref.read(appUpdateControllerProvider.notifier).checkForUpdates(),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    updateSmokeSession?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<AppSettings> initialize() async {

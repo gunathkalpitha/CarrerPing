@@ -1,0 +1,125 @@
+# Step 06.9 — App update detection
+
+The foreground app starts a non-blocking update check after its first frame and
+on resume. The existing startup future, job services, database, WorkManager and
+notification flows are unchanged. This step provides state only: no dialog,
+download, installation, FCM or configuration publishing is performed.
+
+## Layers and injection
+
+- `AppUpdateInfo`, `InstalledAppVersion` and `AppUpdateCheckResult` are immutable
+  domain values. The domain does not depend on Firebase or platform plugins.
+- `FirebaseAppUpdateConfigSource` lazily resolves Firebase, initializes its
+  local settings/defaults once, and calls `fetchAndActivate`. It preserves
+  value-source, last-success timestamp and fetch-status metadata. A false
+  activation result means unchanged values, not a failed fetch.
+- `PackageInfoAppUpdateSource` reads the installed package through the existing
+  `package_info_plus` dependency; the installed version/build is not hardcoded.
+- `AppUpdateRepository` validates snapshots, compares builds, coalesces requests
+  and returns typed outcomes. Config source, package source, clock and timings
+  are injectable. It has no dependency on job services or SQLite.
+- `AppUpdateController` exposes Riverpod idle/loading/result state and retires
+  expired metadata. Disposed providers ignore late completions.
+- All providers are composed in `lib/core/providers.dart`. Reading a provider
+  does not fetch. `lib/app.dart` explicitly triggers lifecycle checks.
+
+`package_info_plus` was already present when implementation began. No additional
+dependencies or application-version changes were needed.
+
+## Remote Config contract
+
+| Parameter | Type | Local default | Enabled-update validation |
+| --- | --- | --- | --- |
+| `latest_version` | String | `0.0.0` | SemVer-style major.minor.patch, optional prerelease/build metadata |
+| `latest_build_number` | Number | `1` | Positive integer, at most 2147483647 |
+| `minimum_build_number` | Number | `1` | Positive integer, at most latest build |
+| `apk_download_url` | String | Empty | HTTPS tagged APK asset in the expected repository |
+| `release_notes` | String | Empty | Explicit remote string; empty is permitted |
+| `force_update` | Boolean | `false` | Strict true/false |
+| `update_enabled` | Boolean | `false` | Strict true/false; false disables detection |
+| `apk_sha256` | String | Empty | Exactly 64 hexadecimal characters; normalized to lowercase |
+
+For enabled updates all eight fields must come from remote values, so an
+incomplete server template cannot silently combine with local defaults. Build
+strings are parsed strictly; fractional, negative, zero and overflowing values
+are rejected. Installed metadata must identify `lk.personal.jobseeker_alert`.
+
+Trusted URL shape:
+
+```text
+https://github.com/gunathkalpitha/CarrerPing/releases/download/<tag>/<asset>.apk
+```
+
+Credentials, query strings, fragments, encoded paths, other hosts/repositories,
+non-HTTPS URLs, nonstandard ports and floating `releases/latest` links are
+rejected. Owner/repository spelling is canonical and case-sensitive. Tags and
+asset names use ASCII letters, digits, dots, underscores, plus signs and hyphens.
+The trust boundary is in code, not another remotely supplied parameter.
+
+## Decisions and freshness
+
+An update is available only when updates are enabled and latest build is strictly
+greater than installed build. Display versions never determine ordering.
+An available update is mandatory only when `force_update` is true or installed
+build is below minimum build. Equal/newer installed builds never require updating.
+
+Outcomes are `disabled`, `available`, `upToDate` or `failed`, with `isSuccessful`
+and typed failure reasons. Riverpod additionally distinguishes idle and checking.
+Invalid/unavailable metadata, failed fetches and timeouts return failure without
+exposing an actionable update. No previous mandatory result is used as fallback
+after a failed refresh.
+
+Firebase fetch timeout is 10 seconds; its minimum fetch interval is one hour.
+The complete check has a 20-second timeout. Completed attempts have a five-minute
+foreground cooldown, including failures, to prevent resume/rebuild request storms.
+Concurrent callers share one result future.
+
+Step 06.10 adds opt-in debug diagnostics and an explicit local VM-service refresh
+command. That command temporarily bypasses the two cooldowns while preserving
+timeouts, single-flight checks, validation and freshness. Normal production
+checks retain the settings above. See [physical-device smoke instructions](app-update-smoke-test.md).
+
+A successful SDK snapshot is fresh for at most one hour from last successful
+fetch; epoch, expired and future timestamps are rejected. Recent SDK-cached
+snapshots are allowed within that window, even when activation reports unchanged.
+The controller clears metadata at expiry without fetching, and consumers must
+evaluate mandatory state using the current clock:
+
+```dart
+final state = ref.watch(appUpdateControllerProvider);
+final result = state.asData?.value;
+final mandatory = result?.isMandatoryAt(
+  ref.read(appUpdateClockProvider).now(),
+) ?? false;
+```
+
+Do not persist a mandatory boolean or hold an old result as an enforcement rule.
+The expiry timer does not extend a decision's lifetime if the wall clock moves
+back. Timestamp validation still relies on the device clock being reasonable.
+
+A Dart timeout cannot cancel a native platform-channel operation. After timeout,
+the failed result returns promptly, but its single-flight reservation remains
+until the native operation settles. Late values are discarded, never promoted
+into a mandatory result. A permanently hung plugin call therefore requires an
+app restart rather than spawning overlapping fetches.
+
+## Validation and next step
+
+Tests cover build ordering, disabled/forced/minimum updates, malformed metadata,
+repository URL restrictions, checksum format, stale/failed snapshots, unavailable
+services, timeouts, concurrent calls, cooldowns, expiry and provider disposal.
+Firebase and PackageInfo adapters are tested with injected dependencies. An app
+lifecycle test holds a check pending while onboarding remains usable, checks
+pause/resume coalescing and confirms no dialog is shown.
+
+Implementation validation: 83 update-specific tests passed. The complete suite
+passed with 188 tests and one existing opt-in live-source skip. `flutter analyze`
+and `git diff --check` passed. No live Remote Config fetch was needed by tests.
+
+No Firebase Console values or release assets were changed. Live Firebase/device
+verification remains a smoke test with an explicitly prepared template. This
+service validates SHA-256 metadata format only; downloaded-byte verification and
+APK signature/installation handling belong to later steps.
+
+Next: add an update prompt that watches this controller, rechecks freshness before
+acting, and handles mandatory/optional updates without retaining stale decisions.
