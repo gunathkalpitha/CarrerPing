@@ -11,6 +11,7 @@ import '../../domain/filter/keyword_scorer.dart';
 import '../../domain/models/filter_rules.dart';
 import '../../domain/models/technology_catalog.dart';
 import 'preference_widgets.dart';
+import 'app_version_label.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -493,31 +494,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: saving || previewing ? null : preview,
-                        icon: const Icon(Icons.visibility_outlined, size: 18),
-                        label: Text(previewing ? 'Loading…' : 'Preview'),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton.icon(
-                          key: const ValueKey('save-preferences'),
-                          onPressed: saving || !dirty ? null : save,
-                          icon: Icon(
-                            saving ? Icons.hourglass_empty : Icons.check,
-                            size: 18,
+                      Row(
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: saving || previewing ? null : preview,
+                            icon: const Icon(
+                              Icons.visibility_outlined,
+                              size: 18,
+                            ),
+                            label: Text(previewing ? 'Loading…' : 'Preview'),
                           ),
-                          label: Text(
-                            saving
-                                ? 'Saving…'
-                                : dirty
-                                ? 'Save changes'
-                                : 'All saved',
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: FilledButton.icon(
+                              key: const ValueKey('save-preferences'),
+                              onPressed: saving || !dirty ? null : save,
+                              icon: Icon(
+                                saving ? Icons.hourglass_empty : Icons.check,
+                                size: 18,
+                              ),
+                              label: Text(
+                                saving
+                                    ? 'Saving…'
+                                    : dirty
+                                    ? 'Save changes'
+                                    : 'All saved',
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
+                      const SizedBox(height: 8),
+                      const AppVersionLabel(),
                     ],
                   ),
                 ),
