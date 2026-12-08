@@ -294,11 +294,48 @@ void main() {
       await repo.check();
       expect(source.calls, 1);
       expect(package.calls, 1);
-      clock.time = clock.time.add(const Duration(minutes: 5));
+      clock.time = clock.time.add(const Duration(seconds: 59));
+      await repo.check();
+      expect(source.calls, 1);
+      clock.time = clock.time.add(const Duration(seconds: 1));
       await repo.check();
       expect(source.calls, 2);
     },
   );
+  test(
+    'fetch interval, foreground cooldown and freshness are independent',
+    () async {
+      expect(appUpdateFetchInterval, const Duration(minutes: 5));
+      expect(repo.checkInterval, const Duration(minutes: 1));
+      expect(repo.maximumConfigAge, const Duration(hours: 1));
+      expect(appUpdateFetchTimeout, const Duration(seconds: 10));
+      expect(repo.checkTimeout, const Duration(seconds: 20));
+      source.snapshot = updateSnapshot(
+        fetchedAt: updateTestNow.subtract(const Duration(minutes: 30)),
+      );
+      final result = await repo.check();
+      expect(result.status, AppUpdateCheckStatus.available);
+      expect(
+        result.info!.expiresAt,
+        updateTestNow.add(const Duration(minutes: 30)),
+      );
+    },
+  );
+  for (final failure in [
+    AppUpdateFailure.network,
+    AppUpdateFailure.unavailable,
+  ]) {
+    test('failed $failure checks retain the one-minute cooldown', () async {
+      source.error = AppUpdateSourceException(failure);
+      expect((await repo.check()).failure, failure);
+      clock.time = clock.time.add(const Duration(seconds: 59));
+      await Future.wait(List.generate(20, (_) => repo.check()));
+      expect(source.calls, 1);
+      clock.time = clock.time.add(const Duration(seconds: 1));
+      expect((await repo.check()).failure, failure);
+      expect(source.calls, 2);
+    });
+  }
   testWidgets(
     'timeout remains single-flight until the underlying call settles; late mandatory result is discarded',
     (tester) async {

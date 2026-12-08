@@ -60,6 +60,24 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(OnboardingScreen), findsOneWidget);
         expect(source.calls, 1);
+        Future<void> resumeRepeatedly(int count) async {
+          for (var i = 0; i < count; i++) {
+            for (final state in [
+              AppLifecycleState.inactive,
+              AppLifecycleState.hidden,
+              AppLifecycleState.paused,
+              AppLifecycleState.hidden,
+              AppLifecycleState.inactive,
+              AppLifecycleState.resumed,
+            ]) {
+              tester.binding.handleAppLifecycleStateChanged(state);
+            }
+          }
+          await tester.pumpAndSettle();
+        }
+
+        await resumeRepeatedly(20);
+        expect(source.calls, 1);
         for (final state in [
           AppLifecycleState.inactive,
           AppLifecycleState.hidden,
@@ -84,7 +102,11 @@ void main() {
         await tester.tap(find.text('Later'));
         await tester.pumpAndSettle();
         expect(find.byType(AlertDialog), findsNothing);
-        clock.time = clock.time.add(const Duration(minutes: 6));
+        clock.time = clock.time.add(const Duration(seconds: 59));
+        await resumeRepeatedly(20);
+        expect(source.calls, 1);
+        expect(find.byType(AlertDialog), findsNothing);
+        clock.time = clock.time.add(const Duration(seconds: 1));
         for (final state in [
           AppLifecycleState.inactive,
           AppLifecycleState.hidden,
@@ -96,6 +118,8 @@ void main() {
           tester.binding.handleAppLifecycleStateChanged(state);
         }
         await tester.pumpAndSettle();
+        expect(source.calls, 2);
+        await resumeRepeatedly(20);
         expect(source.calls, 2);
         expect(find.byType(AlertDialog), findsNothing);
         expect(tester.takeException(), isNull);

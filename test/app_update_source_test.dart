@@ -7,6 +7,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:jobseeker_alert/data/sources/app_update_source.dart';
 import 'package:jobseeker_alert/domain/models/app_update_info.dart';
+import 'package:jobseeker_alert/core/app_update_diagnostics.dart';
 
 import 'support/app_update_fakes.dart';
 
@@ -24,7 +25,7 @@ void main() {
     () => registerFallbackValue(
       RemoteConfigSettings(
         fetchTimeout: const Duration(seconds: 10),
-        minimumFetchInterval: const Duration(hours: 1),
+        minimumFetchInterval: const Duration(minutes: 5),
       ),
     ),
   );
@@ -57,7 +58,7 @@ void main() {
         verify(() => config.setConfigSettings(captureAny())).captured.single
             as RemoteConfigSettings;
     expect(settings.fetchTimeout, const Duration(seconds: 10));
-    expect(settings.minimumFetchInterval, const Duration(hours: 1));
+    expect(settings.minimumFetchInterval, const Duration(minutes: 5));
     verify(() => config.fetchAndActivate()).called(2);
   });
   test(
@@ -90,9 +91,9 @@ void main() {
           .captured
           .cast<RemoteConfigSettings>();
       expect(settings.map((s) => s.minimumFetchInterval), [
-        const Duration(hours: 1),
+        const Duration(minutes: 5),
         Duration.zero,
-        const Duration(hours: 1),
+        const Duration(minutes: 5),
       ]);
       expect(
         settings.map((s) => s.fetchTimeout),
@@ -121,9 +122,78 @@ void main() {
     final settings = verify(() => config.setConfigSettings(captureAny()))
         .captured
         .cast<RemoteConfigSettings>();
-    expect(settings.last.minimumFetchInterval, const Duration(hours: 1));
+    expect(settings.last.minimumFetchInterval, const Duration(minutes: 5));
     expect(settings.length, 3);
   });
+  test('throttled debug fetch restores five minutes and reports the actual interval', () async {
+    final lines = <String>[];
+    source = FirebaseAppUpdateConfigSource(
+      remoteConfig: () => config,
+      diagnostics: AppUpdateDiagnostics(enabled: true, sink: lines.add),
+    );
+    when(() => config.lastFetchStatus)
+        .thenReturn(RemoteConfigFetchStatus.throttle);
+    when(() => config.fetchAndActivate()).thenThrow(
+      FirebaseException(plugin: 'firebase_remote_config', code: 'throttled'),
+    );
+    await expectLater(
+      source.fetchAndActivate(debugForceRefresh: true),
+      throwsA(
+        isA<AppUpdateSourceException>().having(
+          (e) => e.failure,
+          'failure',
+          AppUpdateFailure.unavailable,
+        ),
+      ),
+    );
+    final settings = verify(() => config.setConfigSettings(captureAny()))
+        .captured
+        .cast<RemoteConfigSettings>();
+    expect(settings.map((s) => s.minimumFetchInterval), [
+      const Duration(minutes: 5),
+      Duration.zero,
+      const Duration(minutes: 5),
+    ]);
+    expect(lines.join('\n'), contains('restored=300s'));
+    expect(lines.join('\n'), contains('fetch_status=throttle'));
+    expect(lines.join('\n'), contains('fresh=false'));
+  });
+  test('a failed override restore reapplies production settings before another fetch', () async {
+    var settingCalls = 0;
+    when(() => config.setConfigSettings(any())).thenAnswer((_) async {
+      settingCalls++;
+      if (settingCalls == 3) {
+        throw FirebaseException(
+          plugin: 'firebase_remote_config',
+          code: 'unavailable',
+        );
+      }
+    });
+    await expectLater(
+      source.fetchAndActivate(debugForceRefresh: true),
+      throwsA(isA<AppUpdateSourceException>()),
+    );
+    await source.fetchAndActivate();
+    final settings = verify(() => config.setConfigSettings(captureAny()))
+        .captured
+        .cast<RemoteConfigSettings>();
+    expect(settings.map((s) => s.minimumFetchInterval), [
+      const Duration(minutes: 5),
+      Duration.zero,
+      const Duration(minutes: 5),
+      const Duration(minutes: 5),
+    ]);
+    verify(() => config.ensureInitialized()).called(2);
+    verify(() => config.fetchAndActivate()).called(2);
+  });
+  test(
+    'SDK throttling status is never accepted as a successful snapshot',
+    () async {
+      when(() => config.lastFetchStatus)
+          .thenReturn(RemoteConfigFetchStatus.throttle);
+      expect((await source.fetchAndActivate()).fetchSucceeded, isFalse);
+    },
+  );
   for (final entry in {
     'network-error': AppUpdateFailure.network,
     'fetch-timeout': AppUpdateFailure.timeout,

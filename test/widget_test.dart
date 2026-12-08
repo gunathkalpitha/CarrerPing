@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +21,8 @@ import 'package:jobseeker_alert/domain/models/filter_rules.dart';
 import 'package:jobseeker_alert/features/home/home_screen.dart';
 import 'package:jobseeker_alert/features/onboarding/onboarding_screen.dart';
 import 'package:jobseeker_alert/features/settings/settings_screen.dart';
+import 'package:jobseeker_alert/features/settings/preference_editor_screen.dart';
+import 'package:jobseeker_alert/features/diagnostics/diagnostics_screen.dart';
 import 'package:jobseeker_alert/notifications/notification_service.dart';
 
 class MockServices extends Mock implements AppServices {}
@@ -30,10 +34,13 @@ class MockNotifications extends Mock implements LocalNotificationService {}
 class MockRepo extends Mock implements JobRepository {}
 
 class FakeSettings implements SettingsStore {
+  int saves = 0;
   @override
   Future<AppSettings> load() async => const AppSettings();
   @override
-  Future<void> save(AppSettings value) async {}
+  Future<void> save(AppSettings value) async {
+    saves++;
+  }
 }
 
 void main() {
@@ -64,22 +71,166 @@ void main() {
     List<StoredJob> jobs = const [],
     List<JobAlert> alerts = const [],
     Stream<List<JobAlert>>? alertStream,
+    Brightness brightness = Brightness.light,
+    double textScale = 1,
+    bool liveJobs = false,
   }) async {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           servicesProvider.overrideWithValue(services),
-          jobsProvider.overrideWith((_) => Stream.value(jobs)),
+          jobsProvider.overrideWith(
+            (_) => liveJobs ? services.repo.watchJobs() : Stream.value(jobs),
+          ),
           alertsProvider.overrideWith(
             (_) => alertStream ?? Stream.value(alerts),
           ),
           runsProvider.overrideWith((_) => Stream.value(<RunLog>[])),
         ],
-        child: MaterialApp(home: screen),
+        child: MaterialApp(
+          theme: ThemeData(useMaterial3: true, brightness: brightness),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: screen,
+        ),
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('Home Settings gear is visible, labeled, and returns to Home', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pump(tester, const HomeScreen());
+    expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('home-settings')),
+        matching: find.byIcon(Icons.settings_outlined),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .getSemantics(find.byKey(const ValueKey('home-settings')))
+          .getSemanticsData()
+          .tooltip,
+      'Settings',
+    );
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsNothing);
+    expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+    semantics.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Home Settings preserves unsaved changes confirmation', (
+    tester,
+  ) async {
+    final settings = FakeSettings();
+    when(() => services.settings).thenReturn(settings);
+    await pump(tester, const HomeScreen());
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Job preferences'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mobile'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Keep your changes?'), findsOneWidget);
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PreferenceEditorScreen), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('save-preferences')))
+          .onPressed,
+      isNotNull,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard changes'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PreferenceEditorScreen), findsNothing);
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+    expect(settings.saves, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Home Diagnostics navigation and existing controls remain available',
+    (tester) async {
+      when(() => repo.value(any())).thenAnswer((_) async => null);
+      await pump(tester, const HomeScreen());
+      await tester.tap(find.byTooltip('Diagnostics'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DiagnosticsScreen), findsOneWidget);
+      expect(find.byTooltip('Export run log'), findsOneWidget);
+      expect(find.text('Run check now'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Diagnostics').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      '${brightness.name} small Android Home and Settings support large text',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await pump(
+          tester,
+          const HomeScreen(),
+          brightness: brightness,
+          textScale: 2,
+        );
+        expect(find.byTooltip('Settings').hitTestable(), findsOneWidget);
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('about-application')),
+          400,
+          maxScrolls: 80,
+          scrollable: find
+              .descendant(
+                of: find.byType(SettingsScreen),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('About application').hitTestable(), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('settings-app-version')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('settings-app-version')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.text('Application information'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   testWidgets(
@@ -207,6 +358,119 @@ void main() {
     expect(find.text('Keep the possibilities'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'bottom navigation reads persisted Saved jobs, saves and unsaves, and preserves Settings back handling',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
+      final realRepo = JobRepository(db);
+      addTearDown(db.close);
+      when(() => services.repo).thenReturn(realRepo);
+      final now = DateTime.now().toUtc();
+      await db
+          .into(db.jobs)
+          .insert(
+            JobsCompanion.insert(
+              url: 'https://jobseeker.lk/flutter/',
+              title: 'Flutter developer',
+              excerpt: 'Build mobile apps',
+              categories: '["internship"]',
+              firstSeenAt: now,
+              matchedTerms: '["flutter"]',
+              score: 3,
+              isMatch: true,
+            ),
+          );
+      await db
+          .into(db.jobs)
+          .insert(
+            JobsCompanion.insert(
+              url: 'https://jobseeker.lk/design/',
+              title: 'Saved designer',
+              excerpt: 'Design apps',
+              categories: '[]',
+              firstSeenAt: now,
+              matchedTerms: '[]',
+              score: 0,
+              isMatch: false,
+              isSaved: const Value(true),
+            ),
+          );
+      await pump(tester, const HomeScreen(), liveJobs: true);
+      expect(find.text('Flutter developer'), findsOneWidget);
+      expect(find.text('Saved designer'), findsNothing);
+      await tester.tap(find.text('Jobs'));
+      await tester.pumpAndSettle();
+      expect(find.text('All vacancies'), findsOneWidget);
+      expect(find.text('Flutter developer'), findsOneWidget);
+      expect(find.text('Saved designer'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Save vacancy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Save vacancy'));
+      await tester.pumpAndSettle();
+      expect((await realRepo.job(1))!.isSaved, isTrue);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('vacancy-search-1')),
+        -350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('vacancy-search-1')),
+        'Flutter',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Saved designer'), findsNothing);
+      await tester.tap(find.text('Saved'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<NavigationBar>(
+              find.byKey(const ValueKey('main-navigation')),
+            )
+            .selectedIndex,
+        2,
+      );
+      expect(find.text('Saved vacancies'), findsOneWidget);
+      expect(find.text('Flutter developer'), findsOneWidget);
+      expect(find.text('Saved designer'), findsOneWidget);
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<NavigationBar>(
+              find.byKey(const ValueKey('main-navigation')),
+            )
+            .selectedIndex,
+        2,
+      );
+      await tester.ensureVisible(find.byTooltip('Unsave').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Unsave').first);
+      await tester.pumpAndSettle();
+      expect(
+        (await realRepo.allJobs()).where((job) => job.isSaved),
+        hasLength(1),
+      );
+      expect(find.byTooltip('Unsave'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<NavigationBar>(
+              find.byKey(const ValueKey('main-navigation')),
+            )
+            .selectedIndex,
+        0,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      // Drift defers query-stream cancellation to the next event-loop turn.
+      await tester.pumpAndSettle();
+      await db.close();
+    },
+  );
   testWidgets('home renders real stored rows and saves via repository', (
     tester,
   ) async {
@@ -229,6 +493,7 @@ void main() {
     await pump(tester, const HomeScreen(), jobs: [row]);
     expect(find.text('Flutter engineer'), findsOneWidget);
     await tester.ensureVisible(find.byTooltip('Save vacancy'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Save vacancy'));
     await tester.pumpAndSettle();
     verify(() => repo.setSaved(1, true)).called(1);
@@ -247,7 +512,7 @@ void main() {
   testWidgets('settings loads persisted rules and keeps edits in the field', (
     tester,
   ) async {
-    await pump(tester, const SettingsScreen());
+    await pump(tester, const PreferenceEditorScreen());
     expect(find.text('Make it yours.'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('role-input')),
@@ -282,7 +547,7 @@ void main() {
     when(() => repo.allJobs()).thenAnswer(
       (_) async => [row(1, '["it-jobs"]'), row(2, '["it-jobs","internship"]')],
     );
-    await pump(tester, const SettingsScreen());
+    await pump(tester, const PreferenceEditorScreen());
     final control = find.byKey(const ValueKey('category-mode'));
     await tester.scrollUntilVisible(
       find.descendant(of: control, matching: find.text('All · AND')),
@@ -308,7 +573,7 @@ void main() {
   testWidgets('technology dropdown adds a ready-made alias group', (
     tester,
   ) async {
-    await pump(tester, const SettingsScreen());
+    await pump(tester, const PreferenceEditorScreen());
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('technology-picker')),
       350,
@@ -341,7 +606,7 @@ void main() {
   testWidgets('custom schedule rejects intervals below Android minimum', (
     tester,
   ) async {
-    await pump(tester, const SettingsScreen());
+    await pump(tester, const PreferenceEditorScreen());
     await tester.tap(find.text('Schedule'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -385,7 +650,7 @@ void main() {
   testWidgets('save remains above the on-screen keyboard', (tester) async {
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
     addTearDown(tester.view.resetViewInsets);
-    await pump(tester, const SettingsScreen());
+    await pump(tester, const PreferenceEditorScreen());
     final keyboardTop =
         (tester.view.physicalSize.height - tester.view.viewInsets.bottom) /
         tester.view.devicePixelRatio;

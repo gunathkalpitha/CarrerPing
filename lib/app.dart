@@ -9,6 +9,7 @@ import 'background/callback_dispatcher.dart';
 import 'core/providers.dart';
 import 'core/app_update_diagnostics.dart';
 import 'core/design.dart';
+import 'core/appearance.dart';
 import 'domain/models/filter_rules.dart';
 import 'features/home/home_screen.dart';
 import 'features/detail/detail_screen.dart';
@@ -193,6 +194,7 @@ class _CareerPingAppState extends ConsumerState<CareerPingApp>
     title: 'CareerPing',
     theme: theme(Brightness.light),
     darkTheme: theme(Brightness.dark),
+    themeMode: ref.watch(appearanceProvider).asData?.value ?? ThemeMode.system,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('en')],
     home: FutureBuilder<AppSettings>(

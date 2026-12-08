@@ -7,7 +7,9 @@ import '../../core/app_update_diagnostics.dart';
 import '../../core/clock.dart';
 
 const appUpdateFetchTimeout = Duration(seconds: 10);
-const appUpdateFetchInterval = Duration(hours: 1);
+const appUpdateFetchInterval = Duration(minutes: 5);
+// Trust lifetime is independent of how often the SDK may fetch newer values.
+const appUpdateMaximumConfigAge = Duration(hours: 1);
 const appUpdateDefaults = <String, Object>{
   'latest_version': '0.0.0',
   'latest_build_number': 1,
@@ -114,7 +116,10 @@ class FirebaseAppUpdateConfigSource implements AppUpdateConfigSource {
       final forced = debugAppUpdateRefreshAllowed(debugForceRefresh);
       try {
         if (forced) {
-          diagnostics.interval(restored: false);
+          diagnostics.interval(
+            restored: false,
+            productionInterval: appUpdateFetchInterval,
+          );
           await config.setConfigSettings(
             RemoteConfigSettings(
               fetchTimeout: appUpdateFetchTimeout,
@@ -127,13 +132,23 @@ class FirebaseAppUpdateConfigSource implements AppUpdateConfigSource {
         return _snapshot(config);
       } finally {
         if (forced) {
-          await config.setConfigSettings(
-            RemoteConfigSettings(
-              fetchTimeout: appUpdateFetchTimeout,
-              minimumFetchInterval: appUpdateFetchInterval,
-            ),
+          try {
+            await config.setConfigSettings(
+              RemoteConfigSettings(
+                fetchTimeout: appUpdateFetchTimeout,
+                minimumFetchInterval: appUpdateFetchInterval,
+              ),
+            );
+          } catch (_) {
+            // A failed restore must not leave the zero interval in effect
+            // for the next ordinary check after the SDK recovers.
+            _initialization = null;
+            rethrow;
+          }
+          diagnostics.interval(
+            restored: true,
+            productionInterval: appUpdateFetchInterval,
           );
-          diagnostics.interval(restored: true);
         }
       }
     } on FirebaseException catch (error) {
@@ -179,7 +194,7 @@ class FirebaseAppUpdateConfigSource implements AppUpdateConfigSource {
         fetchStatus: snapshot.fetchStatus ?? 'failure',
         fetchedAt: snapshot.fetchedAt,
         now: clock.now(),
-        maximumAge: appUpdateFetchInterval,
+        maximumAge: appUpdateMaximumConfigAge,
         fetchSucceeded: false,
       );
     } catch (_) {

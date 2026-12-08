@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +13,7 @@ import '../detail/detail_screen.dart';
 import '../diagnostics/diagnostics_screen.dart';
 import '../settings/settings_screen.dart';
 import '../notifications/notifications_screen.dart';
+import 'vacancy_card.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -26,6 +26,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   bool checking = false;
   Timer? databaseRefresh;
   String query = '';
+  int destination = 0;
+  bool settingsOpen = false;
   bool? notificationsAllowed;
   @override
   void initState() {
@@ -107,8 +109,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   Future<void> openSettings() async {
+    if (settingsOpen) return;
+    settingsOpen = true;
     await Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+    settingsOpen = false;
     if (mounted) {
       ref.invalidate(settingsProvider);
       refreshDatabase(ref);
@@ -143,8 +148,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final matching = items.where((j) => j.isMatch && !j.isDismissed).toList();
     final all = items.where((j) => !j.isDismissed).toList();
     final saved = items.where((j) => j.isSaved).toList();
-    return DefaultTabController(
-      length: 3,
+    return PopScope(
+      canPop: destination == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && destination != 0) {
+          setState(() {
+            destination = 0;
+            query = '';
+          });
+        }
+      },
       child: Scaffold(
         appBar: AppBar(
           title: CareerPingWordmark(
@@ -159,44 +172,87 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               icon: const Icon(Icons.monitor_heart_outlined, size: 23),
             ),
             IconButton(
-              tooltip: 'Your preferences',
+              key: const ValueKey('home-settings'),
+              tooltip: 'Settings',
               onPressed: openSettings,
-              icon: const Icon(Icons.tune_rounded, size: 23),
+              icon: const Icon(Icons.settings_outlined, size: 23),
             ),
             const SizedBox(width: 8),
           ],
         ),
+        bottomNavigationBar: NavigationBar(
+          key: const ValueKey('main-navigation'),
+          selectedIndex: destination,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          onDestinationSelected: (index) {
+            if (index == 3) {
+              openSettings();
+            } else {
+              setState(() {
+                destination = index;
+                query = '';
+              });
+            }
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home_rounded),
+              label: 'Home',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.work_outline_rounded),
+              selectedIcon: Icon(Icons.work_rounded),
+              label: 'Jobs',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.bookmark_border_rounded),
+              selectedIcon: Icon(Icons.bookmark_rounded),
+              label: 'Saved',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings),
+              label: 'Settings',
+              tooltip: 'Open Settings',
+            ),
+          ],
+        ),
         body: SafeArea(
           child: NestedScrollView(
+            key: PageStorageKey('vacancy-feed-$destination'),
             headerSliverBuilder: (context, scrolled) => [
               SliverToBoxAdapter(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
-                      child: hero(unread, settings, lastSuccess, scheduled),
-                    ),
-                    if (notificationsAllowed == false)
-                      banner(
-                        'Notifications are off. Your matches are still here.',
-                        Icons.notifications_off_outlined,
+                    if (destination == 0) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+                        child: hero(unread, settings, lastSuccess, scheduled),
                       ),
-                    if (stale && scheduled && !checking)
-                      banner(
-                        lastSuccess == null
-                            ? 'Your radar is ready for its first check.'
-                            : 'Your last successful check is overdue. Visit Diagnostics for help.',
-                        Icons.info_outline,
-                      ),
-                    if (runs.firstOrNull?.error != null && !checking)
-                      banner(
-                        'The last check needs attention. View Diagnostics.',
-                        Icons.error_outline,
-                      ),
+                      if (notificationsAllowed == false)
+                        banner(
+                          'Notifications are off. Your matches are still here.',
+                          Icons.notifications_off_outlined,
+                        ),
+                      if (stale && scheduled && !checking)
+                        banner(
+                          lastSuccess == null
+                              ? 'Your radar is ready for its first check.'
+                              : 'Your last successful check is overdue. Visit Diagnostics for help.',
+                          Icons.info_outline,
+                        ),
+                      if (runs.firstOrNull?.error != null && !checking)
+                        banner(
+                          'The last check needs attention. View Diagnostics.',
+                          Icons.error_outline,
+                        ),
+                    ],
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                       child: TextField(
+                        key: ValueKey('vacancy-search-$destination'),
                         onChanged: (value) => setState(() {
                           query = value;
                         }),
@@ -222,47 +278,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   ],
                 ),
               ),
-              SliverPersistentHeader(
-                pinned: true,
-                delegate: _TabsHeader(
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest
-                          .withValues(alpha: .55),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: TabBar(
-                      dividerColor: Colors.transparent,
-                      indicatorSize: TabBarIndicatorSize.tab,
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 3),
-                      labelStyle: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          [
+                            'For you',
+                            'All vacancies',
+                            'Saved vacancies',
+                          ][destination],
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
                       ),
-                      unselectedLabelColor: Theme.of(context)
-                          .colorScheme
-                          .onSurfaceVariant,
-                      indicator: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surface,
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: .035),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
+                      const SizedBox(width: 8),
+                      Text(
+                        '${[matching, all, saved][destination].length}',
+                        style: Theme.of(context).textTheme.labelLarge,
                       ),
-                      tabs: [
-                        countTab('Matches', matching.length),
-                        countTab('All new', all.length),
-                        countTab('Saved', saved.length),
-                      ],
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -278,9 +314,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   ),
                 ],
               ),
-              data: (_) => TabBarView(
-                children: [list(matching, 0), list(all, 1), list(saved, 2)],
-              ),
+              data: (_) =>
+                  list([matching, all, saved][destination], destination),
             ),
           ),
         ),
@@ -288,24 +323,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
-  Widget countTab(String label, int count) => Tab(
-    child: Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
-        if (count > 0) ...[
-          const SizedBox(width: 5),
-          Text(
-            '$count',
-            style: TextStyle(
-              fontSize: 10,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ],
-    ),
-  );
   Widget hero(
     int unread,
     AppSettings settings,
@@ -403,7 +420,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 ),
               ),
               const SizedBox(height: 18),
-              Row(
+              Flex(
+                direction: MediaQuery.textScalerOf(context).scale(14) > 20
+                    ? Axis.vertical
+                    : Axis.horizontal,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Icon(
                     Icons.schedule,
@@ -411,7 +433,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     size: 14,
                   ),
                   const SizedBox(width: 6),
-                  Expanded(
+                  Flexible(
+                    fit: FlexFit.loose,
                     child: Text(
                       checking
                           ? 'Checking opportunities…'
@@ -422,7 +445,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       ),
                     ),
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 4, height: 8),
                   Semantics(
                     button: true,
                     label: 'Check now',
@@ -496,6 +519,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     return RefreshIndicator(
       onRefresh: check,
       child: ListView.builder(
+        key: PageStorageKey('vacancies-$tab'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         itemCount: filtered.isEmpty ? 1 : filtered.length,
@@ -602,210 +626,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           ],
         ),
       );
-  Widget card(StoredJob job) {
-    final categories = List<String>.from(jsonDecode(job.categories) as List);
-    final terms = List<String>.from(jsonDecode(job.matchedTerms) as List);
-    final description = job.excerpt
-        .replaceFirst(
-          RegExp(r'^Deadline\s*[:\-]*\s*.*?\d{4}\s*', caseSensitive: false),
-          '',
-        )
-        .trim();
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(22),
-        onTap: () async {
-          await Navigator.of(
+  Widget card(StoredJob job) => VacancyCard(
+    key: ValueKey('vacancy-${job.id}'),
+    job: job,
+    onOpen: () async {
+      await Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => DetailScreen(id: job.id)));
+      if (mounted) refreshDatabase(ref);
+    },
+    onToggleSaved: () async {
+      try {
+        await ref.read(servicesProvider).repo.setSaved(job.id, !job.isSaved);
+      } catch (_) {
+        if (mounted) {
+          showMessage(
             context,
-          ).push(MaterialPageRoute(builder: (_) => DetailScreen(id: job.id)));
-          if (mounted) refreshDatabase(ref);
-        },
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 10, 12, 17),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      categories.take(2).map(categoryLabel).join(' · '),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  ),
-                  if (job.isMatch)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primaryContainer
-                            .withValues(alpha: .5),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: Text(
-                        '${job.score} pts',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  IconButton(
-                    tooltip: job.isSaved ? 'Unsave' : 'Save vacancy',
-                    onPressed: () async {
-                      try {
-                        await ref
-                            .read(servicesProvider)
-                            .repo
-                            .setSaved(job.id, !job.isSaved);
-                      } catch (_) {
-                        if (mounted) {
-                          showMessage(
-                            context,
-                            'Could not save this vacancy. Please try again.',
-                          );
-                        }
-                      }
-                    },
-                    icon: Icon(
-                      job.isSaved
-                          ? Icons.bookmark_rounded
-                          : Icons.bookmark_border_rounded,
-                      size: 22,
-                      color: job.isSaved
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      job.title,
-                      style: TextStyle(
-                        fontFamily: 'Outfit',
-                        fontSize: 17,
-                        height: 1.3,
-                        fontWeight: job.isRead
-                            ? FontWeight.w500
-                            : FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  if (!job.isRead)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 7, left: 8, right: 5),
-                      child: Container(
-                        width: 6,
-                        height: 6,
-                        decoration: const BoxDecoration(
-                          color: careerCoral,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                description.isEmpty ? job.excerpt : description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.55,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              if (terms.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: terms
-                      .take(3)
-                      .map(
-                        (term) => Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(7),
-                          ),
-                          child: Text(
-                            term,
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ],
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 13),
-                child: Divider(height: 1),
-              ),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  DeadlineChip(job.deadline),
-                  Text(
-                    job.postedAt == null
-                        ? 'Seen ${shortTime(job.firstSeenAt)}'
-                        : 'Posted ${shortTime(job.postedAt)}',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TabsHeader extends SliverPersistentHeaderDelegate {
-  _TabsHeader({required this.color, required this.child});
-  final Color color;
-  final Widget child;
-  @override
-  double get minExtent => 66;
-  @override
-  double get maxExtent => 66;
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) => ColoredBox(
-    color: color,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-      child: child,
-    ),
+            'Could not save this vacancy. Please try again.',
+          );
+        }
+      }
+    },
   );
-  @override
-  bool shouldRebuild(covariant _TabsHeader oldDelegate) => true;
 }

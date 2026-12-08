@@ -57,9 +57,12 @@ class AppUpdateDiagnostics {
   void started({required bool forced}) =>
       _write('check started debug_force_refresh=$forced');
   void coalesced() => _write('check coalesced with existing operation');
-  void interval({required bool restored}) => _write(
+  void interval({
+    required bool restored,
+    required Duration productionInterval,
+  }) => _write(
     restored
-        ? 'Remote Config minimum_fetch_interval restored=3600s'
+        ? 'Remote Config minimum_fetch_interval restored=${productionInterval.inSeconds}s'
         : 'debug refresh Remote Config minimum_fetch_interval=0s',
   );
 

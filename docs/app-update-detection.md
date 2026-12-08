@@ -72,10 +72,36 @@ Invalid/unavailable metadata, failed fetches and timeouts return failure without
 exposing an actionable update. No previous mandatory result is used as fallback
 after a failed refresh.
 
-Firebase fetch timeout is 10 seconds; its minimum fetch interval is one hour.
-The complete check has a 20-second timeout. Completed attempts have a five-minute
+Firebase fetch timeout is 10 seconds; its minimum fetch interval is five minutes.
+The complete check has a 20-second timeout. Completed attempts have a one-minute
 foreground cooldown, including failures, to prevent resume/rebuild request storms.
 Concurrent callers share one result future.
+
+Step 06.19.1 reduces latency without changing the trust lifetime:
+
+| Setting | Location | Previous | Current |
+| --- | --- | --- | --- |
+| SDK minimum fetch interval | `app_update_source.dart`: `appUpdateFetchInterval` | 60 minutes | 5 minutes |
+| Foreground cooldown | `app_update_repository.dart`: `checkInterval` | 5 minutes | 1 minute |
+| Maximum metadata age | `app_update_source.dart`: `appUpdateMaximumConfigAge`, used by repository `maximumConfigAge` | 1 hour (previously coupled to fetch interval) | 1 hour (independent constant) |
+| Firebase fetch timeout | `app_update_source.dart`: `appUpdateFetchTimeout` | 10 seconds | 10 seconds |
+| Overall operation timeout | `app_update_repository.dart`: `checkTimeout` | 20 seconds | 20 seconds |
+
+Startup and resume still initiate non-blocking checks. Repeated lifecycle events
+join an in-flight check or reuse its completed result until the one-minute
+cooldown ends. The Firebase SDK separately enforces its five-minute interval;
+calling the adapter once per minute does not force a network fetch each time.
+Failures and throttled checks retain the same cooldown and never fall back to
+an old mandatory decision. No periodic/background polling, manual check button,
+FCM, Settings navigation change or installation feedback change is introduced.
+
+Five minutes is a minimum fetch interval, not a detection deadline. A successful
+network check still needs a startup/resume event after the SDK cache expires.
+An app left continuously in the foreground does not poll; offline devices and
+server-side throttling can delay detection longer. Existing one-hour metadata
+freshness checks, dialog suppression, optional behavior and secure download/APK
+installation validation remain unchanged. These are local client settings, not
+changes to production Remote Config values or the release workflow.
 
 Step 06.10 adds opt-in debug diagnostics and an explicit local VM-service refresh
 command. That command temporarily bypasses the two cooldowns while preserving
@@ -107,6 +133,15 @@ into a mandatory result. A permanently hung plugin call therefore requires an
 app restart rather than spawning overlapping fetches.
 
 ## Validation and next step
+
+Step 06.19.1 validation on Windows: 132 targeted update tests, 363 full-suite
+tests (one existing opt-in live-source skip), and 152 tests with
+`APP_UPDATE_SMOKE_TEST=true` passed. `flutter analyze` and `git diff --check`
+passed. Coverage includes the 60-second cooldown boundary, rapid lifecycle
+transitions, concurrent checks, network failures, Firebase throttling, unchanged
+one-hour freshness, optional dialogs, and debug interval restoration/recovery.
+These injected tests do not measure physical-device Firebase detection latency.
+The new client timing policy takes effect after building and installing it.
 
 Tests cover build ordering, disabled/forced/minimum updates, malformed metadata,
 repository URL restrictions, checksum format, stale/failed snapshots, unavailable

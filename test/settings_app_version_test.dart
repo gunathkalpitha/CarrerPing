@@ -67,27 +67,39 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    if (child is SettingsScreen) {
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('about-application')),
+        500,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+    }
   }
 
   testWidgets(
-    'Settings footer reads installed PackageInfo and displays it below save actions',
+    'Settings About application section displays installed PackageInfo',
     (tester) async {
       await mount(tester);
       final label = find.byKey(const ValueKey('settings-app-version'));
       expect(find.text('CareerPing v1.1.3 (Build 5)'), findsOneWidget);
+      expect(find.text('About application'), findsOneWidget);
+      expect(find.text('Installed application version'), findsOneWidget);
       expect(
-        tester.getRect(label).top,
-        greaterThan(
-          tester.getRect(find.byKey(const ValueKey('save-preferences'))).bottom,
+        find.descendant(
+          of: find.byKey(const ValueKey('about-application')),
+          matching: label,
         ),
+        findsOneWidget,
       );
+      expect(label.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      '${brightness.name} footer displays dynamic metadata and caches it during edits',
+      '${brightness.name} About section displays dynamic metadata and caches it during edits',
       (tester) async {
         final source = FakeUpdatePackageSource()
           ..metadata = const InstalledPackageMetadata(
@@ -103,7 +115,21 @@ void main() {
           tester.widget<Text>(label).style!.color,
           theme.colorScheme.onSurfaceVariant,
         );
-        await tester.tap(find.text('Schedule'));
+        await tester.scrollUntilVisible(
+          find.text('Application information'),
+          -500,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Application information'));
+        await tester.pumpAndSettle();
+        expect(find.text('CareerPing v9.8.7 (Build 42)'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('about-application')),
+          500,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.pumpAndSettle();
         expect(find.text('CareerPing v9.8.7 (Build 42)'), findsOneWidget);
         expect(source.calls, 1);
@@ -116,8 +142,8 @@ void main() {
     (tester) async {
       final source = _PendingPackage();
       await mount(tester, source: source);
-      expect(find.text('CareerPing'), findsOneWidget);
-      expect(find.byKey(const ValueKey('save-preferences')), findsOneWidget);
+      expect(find.text('CareerPing · Loading version…'), findsOneWidget);
+      expect(find.text('Application information'), findsOneWidget);
       source.completion.complete(
         const InstalledPackageMetadata(
           packageName: 'lk.personal.jobseeker_alert',
@@ -137,7 +163,7 @@ void main() {
       await mount(tester, source: source);
       expect(find.text('CareerPing · Version unavailable'), findsOneWidget);
       expect(find.textContaining('private platform error'), findsNothing);
-      expect(find.byKey(const ValueKey('save-preferences')), findsOneWidget);
+      expect(find.text('Application information'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

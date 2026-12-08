@@ -52,12 +52,14 @@ published configuration.
    isolate and calls `ext.careerping.appUpdateRefresh`. It prints only the
    accepted flag, result, mandatory flag, failure and rejection reason.
 6. Repeat step 5 to explicitly refresh again immediately. This bypasses the
-   five-minute foreground cooldown and temporarily sets the Firebase minimum
+   one-minute foreground cooldown and temporarily sets the Firebase minimum
    fetch interval to zero for that request. The ten-second fetch timeout and
-   normal one-hour interval are restored in `finally`. No expiry/validation
+   normal five-minute interval are restored in `finally`. No expiry/validation
    rules are bypassed. Concurrent requests join the current operation; if a
    normal startup fetch is pending, wait for it to settle before requesting
    a new forced check. Firebase server throttling can still refuse requests.
+   Metadata freshness remains one hour. If restoring the production interval
+   fails, the next ordinary fetch reapplies production settings before fetching.
    A valid available result can now show the optional update dialog. **Later**,
    Back, or tapping outside suppresses that build for the app session; forcing
    another fetch does not reset dismissal. A newer build remains eligible.
@@ -90,7 +92,7 @@ currently published Firebase values):
 [AppUpdate] check started debug_force_refresh=true
 [AppUpdate] installed version=1.1.1 build=3
 [AppUpdate] debug refresh Remote Config minimum_fetch_interval=0s
-[AppUpdate] Remote Config minimum_fetch_interval restored=3600s
+[AppUpdate] Remote Config minimum_fetch_interval restored=300s
 [AppUpdate] fetch_status=success fetch_succeeded=true last_successful_fetch=2026-12-08T08:00:00.000Z age_seconds=0 fresh=true
 [AppUpdate] remote latest_version=1.2.0 latest_build=4 minimum_build=1 update_enabled=true force_update=false
 [AppUpdate] result=available mandatory=false failure=none cached=false

@@ -21,7 +21,7 @@ class AppVersionLabel extends ConsumerWidget {
           value.version.trim().isEmpty || value.buildNumber.trim().isEmpty
           ? 'CareerPing · Version unavailable'
           : 'CareerPing v${value.version} (Build ${value.buildNumber})',
-      loading: () => 'CareerPing',
+      loading: () => 'CareerPing · Loading version…',
       error: (_, _) => 'CareerPing · Version unavailable',
     );
     final theme = Theme.of(context);

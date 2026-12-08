@@ -11,8 +11,8 @@ class AppUpdateRepository {
     required this.packageSource,
     required this.clock,
     this.checkTimeout = const Duration(seconds: 20),
-    this.maximumConfigAge = appUpdateFetchInterval,
-    this.checkInterval = const Duration(minutes: 5),
+    this.maximumConfigAge = appUpdateMaximumConfigAge,
+    this.checkInterval = const Duration(minutes: 1),
     this.diagnostics = const AppUpdateDiagnostics(),
   }) {
     if (checkTimeout <= Duration.zero ||

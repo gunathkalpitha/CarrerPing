@@ -30,7 +30,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     load();
-    refreshDatabase(ref);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) refreshDatabase(ref);
+    });
   }
 
   @override
